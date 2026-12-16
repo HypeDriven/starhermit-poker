@@ -1,0 +1,20 @@
+# viewport 390x844@1
+until 600 =Practice Sit & Go
+frames 30
+touch =Practice Sit & Go
+until 600 Level 1 · Blinds 25/50
+frames 30
+save tournament-opening
+repeat 2400 until Level 2 · Blinds 50/100
+  touch =Fold
+  frames 30
+end
+save blinds-increased
+repeat 8000 until Winner:
+  touch =All-in
+  frames 30
+end
+frames 30
+save tournament-result
+touch =New match
+until 600 Level 1 · Blinds 25/50

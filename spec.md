@@ -1,7 +1,7 @@
 # StarHermit Poker — running spec
 
 Multiplayer no-limit Texas Hold'em (2–6 seats, play-money chips) as a StarHermit engine script game, pinned to
-engine 1.55.0 with `engine.minor=55` (strict three.js r185 parity). One package plays natively in the StarHermit
+engine 1.62.0 with `engine.minor=62` (strict three.js r185 parity). One package plays natively in the StarHermit
 client and in browsers through the engine's web runtime (the loader `index.html` that `npm run package` writes).
 `server.js` is the authoritative rules referee; this client only shows projections and sends commands.
 
@@ -54,6 +54,22 @@ client and in browsers through the engine's web runtime (the loader `index.html`
 - **Leaderboard** (the game's board, friends toggle, pages of 10), **Replays** (the player's finished matches)
   and the **replay viewer** (hand and step navigation, play/pause at 0.5–4×, every dealt hand shown, per-seat
   win chances computed on a worker).
+
+## Table setup (variants, sizes, rules)
+
+The menu's **Game**, **Table** and **Rules** buttons (signed in or out) cycle the setup used by Play, Quick Play and
+Private Table; Sit & Go ignores them. Game: no-limit Hold'em, **pot-limit Hold'em** (the largest bet or raise total is
+the current bet plus the pot after calling; All-in is only legal when the whole stack fits under that cap) and
+**pot-limit Omaha** (four hole cards, exactly two used with exactly three board cards; replay win chances use the same
+rule). Table: 6-handed (the standard table; its seat count follows the AI stepper online), **heads-up**
+(button posts the small blind and acts first), 3-, 4-, **8- and 9-handed**; a chosen size locks the room's seats and the
+Quick Play queue, so only rooms with the same game, size and rules match (`variant`, `tableSize`, `pushOrFold`,
+`winTheButton` in the room metadata, read by `server.js` `readConfig`). Offline, Play seats You plus size − 1 AI.
+Rules: standard, **push or fold** (preflop, a seat whose stack is at most ten big blinds may only fold or go all-in;
+`legalActions.pushFold`, `canCall`) and **Win the Button** (the pot's largest winner takes the button next hand).
+Side pots, the minimum raise and the reopening rule are shared by every variant. Replays record the variant per hand.
+The 3D table lays out up to nine seats and four hole cards per seat. **Sit & Go** (three players, no AI, rising blinds,
+chip prize) is the tournament format; multi-table scheduled events are not offered (see todo.md, Blocked).
 
 ## Controls
 
@@ -140,9 +156,9 @@ The string tables include complete regional variants for `fr-BE`, `en-SG`, `en-H
 
 <!-- regional-localization:end -->
 
-## Engine 1.55.0
+## Engine 1.62.0
 
-Browser play uses the StarHermit 1.55.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.62.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
@@ -156,4 +172,4 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.55.0 (host API minor 55), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+On engine 1.62.0 (host API minor 62), slow devices get the engine's resolution and quality budget at the lowest graphics levels.

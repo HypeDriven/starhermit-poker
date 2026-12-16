@@ -30,19 +30,19 @@ function ensure(): Worker | null {
 }
 
 /** The win chances for these live hands on this board (null while the worker computes). */
-export function get(holes: (number[] | null)[], board: number[]): Eq | null {
-  const key = `${JSON.stringify(holes)}|${board.join(",")}`;
+export function get(holes: (number[] | null)[], board: number[], variant = "nlhe"): Eq | null {
+  const key = `${variant}|${JSON.stringify(holes)}|${board.join(",")}`;
   const hit = cache.get(key);
   if (hit === "pending") return null;
   if (hit) return hit;
   const wk = ensure();
   if (!wk) {
-    const eq = pokerRules.equity(holes, board);
+    const eq = pokerRules.equity(holes, board, 1000, variant);
     cache.set(key, eq);
     return eq;
   }
   cache.set(key, "pending");
-  try { wk.post({ key, holes, board }); }
-  catch { cache.set(key, pokerRules.equity(holes, board)); }
+  try { wk.post({ key, holes, board, variant }); }
+  catch { cache.set(key, pokerRules.equity(holes, board, 1000, variant)); }
   return null;
 }

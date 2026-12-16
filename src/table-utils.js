@@ -7,6 +7,26 @@ export function seatVisual(seatIndex, youSeat, seatCount = 6) {
   return (seatIndex - youSeat + seatCount) % seatCount;
 }
 
+// Table setup choices (the menu's Game / Table / Rules buttons) and the room
+// metadata they become (server.js readConfig).
+export const SETUP_VARIANTS = ['nlhe', 'plhe', 'plo'];
+export const SETUP_TABLES = [6, 2, 3, 4, 8, 9];
+export const SETUP_RULES = ['standard', 'pushOrFold', 'winTheButton'];
+/** @type {{ variant: string, table: number, rule: string }} */
+export const DEFAULT_SETUP = { variant: 'nlhe', table: 6, rule: 'standard' };
+export function cycleSetup(list, value, step = 1) {
+  return list[(list.indexOf(value) + step + list.length) % list.length];
+}
+export function setupMetadata(setup) {
+  const s = { ...DEFAULT_SETUP, ...setup };
+  return {
+    variant: s.variant, tableSize: s.table,
+    pushOrFold: s.rule === 'pushOrFold', winTheButton: s.rule === 'winTheButton',
+  };
+}
+/** Hole cards dealt per player for a variant. */
+export function holeCount(variant) { return variant === 'plo' ? 4 : 2; }
+
 export function seatUnit(visual, seatCount = 6) {
   // Unit-circle position shared by the 3D ellipse and the DOM overlays.
   const angle = Math.PI / 2 + (visual * (2 * Math.PI)) / seatCount;
@@ -16,10 +36,10 @@ export function seatUnit(visual, seatCount = 6) {
 // Defense-in-depth for card privacy. The live protocol never contains another
 // seat's cards; this helper therefore renders only the viewer's addressed hand
 // or anonymous backs. Showdown evidence stays server-side for later replays.
-export function visibleCardsForSeat(seat, you) {
+export function visibleCardsForSeat(seat, you, count = 2) {
   const own = you && you.seat === seat.seat && Array.isArray(you.holeCards) &&
-    you.holeCards.length === 2;
-  if (seat.inHand) return own ? you.holeCards.slice() : [-1, -1];
+    you.holeCards.length === count;
+  if (seat.inHand) return own ? you.holeCards.slice() : new Array(count).fill(-1);
   return null;
 }
 

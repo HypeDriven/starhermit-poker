@@ -2,9 +2,9 @@
 // `starhermit check .` (manifest, package, browser module linking, 120
 // headless frames; any warning fails), then every tests/native/*.play script
 // as a signed-out offscreen run (--render-check) that drives the real UI.
-// Also checks that the committed web index (starhermit-files.json) matches
-// the files, i.e. that `npm run package` ran after the last change. STARHERMIT
-// names the runtime (default: the published 1.47.0 Linux runtime under
+// Checks hashes in the committed web index (starhermit-files.json). The
+// engine's package check also checks the set of files to be shipped. STARHERMIT
+// names the runtime (default: the published 1.62.0 Linux runtime under
 // ~/sh/runtime); TSC the TypeScript compiler (default ~/sh/runtime/ts).
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -14,20 +14,23 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const fallback = join(homedir(), 'sh/runtime/1.55.0/starhermit-1.55.0-linux-x86_64/starhermit');
+const fallback = join(homedir(), 'sh/runtime/1.62.0/starhermit-1.62.0-linux-x86_64/starhermit');
 const exe = process.env.STARHERMIT || (existsSync(fallback) ? fallback : null);
 const tsc = process.env.TSC || join(homedir(), 'sh/runtime/ts/node_modules/.bin/tsc');
 let failed = 0;
 const fail = (name, e) => { failed++; console.log(`not ok - ${name}\n${String(e.stderr || e.stdout || e.message || e).trim()}`); };
 
-const { files: index, excluded = [] } = JSON.parse(readFileSync(join(root, 'starhermit-files.json'), 'utf8'));
-const left = (f) => excluded.some((e) => (e.endsWith('/') ? f.startsWith(e) : f === e));
-const tracked = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '--deduplicate'], { cwd: root, encoding: 'utf8' })
-  .split('\n').filter((f) => f && f !== 'starhermit-files.json' && !left(f) && !f.split('/').some((p) => p.startsWith('.')));
-const stale = tracked.filter((f) => {
-  let data; try { data = readFileSync(join(root, f)); } catch { return false; }
-  return !index[f] || index[f].sha256 !== createHash('sha256').update(data).digest('hex');
-}).concat(Object.keys(index).filter((f) => !tracked.includes(f)));
+// API 56 no longer writes an "excluded" list. Let the engine apply the
+// default ignore rules and .starhermitignore during its package check.
+const { files: index } = JSON.parse(readFileSync(join(root, 'starhermit-files.json'), 'utf8'));
+const stale = Object.entries(index).filter(([file, entry]) => {
+  try {
+    const data = readFileSync(join(root, file));
+    return data.length !== entry.size || entry.sha256 !== createHash('sha256').update(data).digest('hex');
+  } catch {
+    return true;
+  }
+}).map(([file]) => file);
 if (stale.length) fail('web index is up to date', `stale (run npm run package): ${stale.join(', ')}`);
 else console.log('ok - web index matches the files');
 

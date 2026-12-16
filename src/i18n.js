@@ -72,6 +72,7 @@ export function serverMessage(msg) {
   let m;
   if ((m = /^Minimum bet is (\d+)$/.exec(s))) return t('Minimum bet is {n}', { n: num(m[1]) });
   if ((m = /^Minimum raise total is (\d+)$/.exec(s))) return t('Minimum raise total is {n}', { n: num(m[1]) });
+  if ((m = /^Pot-limit: the largest total is (\d+)$/.exec(s))) return t('Pot-limit: the largest total is {n}', { n: num(m[1]) });
   if ((m = /^Unknown (action|command): ?(.*)$/.exec(s))) return t('Unknown command: {name}', { name: m[2] });
   return t(s);
 }

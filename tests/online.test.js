@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadScript } from './harness.js';
 import {
-  LobbyClient, TableClient, quickPlay, createPrivateTable, inviteFriend, seatMap, canStart, newRoom, CMD_MIN_INTERVAL_MS,
+  LobbyClient, TableClient, quickPlay, sitAndGo, createPrivateTable, inviteFriend, seatMap, canStart, newRoom, CMD_MIN_INTERVAL_MS,
 } from '../src/online.js';
 
 const ME = 'u-me';
@@ -38,7 +38,7 @@ class FakePlatform {
     return this._room(room);
   }
   async openRoom(id) { this.calls.push(['open', id]); const r = this.rooms.get(id); r.status = 'open'; return this._room(r); }
-  async quickJoin() { this.calls.push(['quickJoin']); return null; }
+  async quickJoin(filter) { this.calls.push(['quickJoin', filter]); return null; }
   async myRoom() { return [...this.rooms.values()].find((r) => r.status !== 'closed') || null; }
   async getRoom(id) { return this.rooms.has(id) ? this._room(this.rooms.get(id)) : null; }
   async seat(id, seats) {
@@ -112,10 +112,49 @@ test('Quick Play creates and opens a public table when none is open; a conflict 
   const room = await quickPlay(p, 2);
   assert.equal(room.status, 'open');
   assert.deepEqual(p.calls.map((c) => c[0]), ['quickJoin', 'create', 'open']);
+  assert.deepEqual(p.calls[0][1], { metadata: { visibility: 'public', variant: 'nlhe', tableSize: 6, pushOrFold: false, winTheButton: false } });
   assert.equal(p.calls[1][1].aiPlayers, 2);
   p.createRoom = async () => { const e = new Error('busy'); e.kind = 'active-room-elsewhere'; throw e; };
   const again = await createPrivateTable(p, 0);
   assert.equal(again.id, room.id);
+});
+
+test('Sit & Go uses a separate queue with three seats and no manual start or AI backfill', async () => {
+  const platform = new FakePlatform();
+  const room = await sitAndGo(platform);
+  assert.equal(room.status, 'open');
+  assert.deepEqual(platform.calls[0], ['quickJoin', {
+    teamCount: 1, seatsPerTeam: 3, metadata: { format: 'sit-and-go', visibility: 'tournament' },
+  }]);
+  assert.equal(platform.calls[1][1].backfillAiPlayers, false);
+  assert.equal(platform.calls[1][1].aiPlayers, 0);
+  assert.equal(canStart(room, ME), false);
+
+  platform.quickJoin = async () => ({ ...room, status: 'playing', gameSessionId: 'tournament' });
+  const joined = await sitAndGo(platform);
+  assert.equal(joined.gameSessionId, 'tournament');
+  assert.equal(platform.calls.filter(([name]) => name === 'create').length, 1);
+});
+
+test('a full Sit & Go roster automatically hands over to the match without a manual start', async () => {
+  const platform = new FakePlatform();
+  const room = await sitAndGo(platform);
+  let playing = null;
+  const lobby = new LobbyClient(platform, room, { onPlaying: (session) => { playing = session; } });
+  lobby.connect();
+  const stored = platform.rooms.get(room.id);
+  const roster = platform.roomSockets[0].h.onRoster;
+  for (const [slot, userId] of [[1, 'bob'], [2, 'cleo']]) {
+    stored.participants.push({
+      id: 'p-' + userId, userId, displayName: userId, slot, team: 0, isAi: false,
+    });
+    roster(platform._room(stored));
+    if (slot === 1) assert.equal(platform.session, null);
+  }
+  await Promise.resolve();
+  assert.equal(playing?.gameSessionId, 'sess-1');
+  assert.equal(platform.session.state.seats.length, 3);
+  assert.equal(platform.session.state.config.format, 'sit-and-go');
 });
 
 test('invites: one room invite; a duplicate keeps the seat', async () => {

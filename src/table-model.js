@@ -65,7 +65,7 @@ export function tableStatus(pub, { reconnecting = false, stopped = '' } = {}) {
 export function actionLabels(la, pub) {
   if (!la) return { checkCall: t('Check / Call'), betRaise: t('Bet / Raise') };
   return {
-    checkCall: la.callAmount > 0 ? t('Call {n}', { n: num(la.callAmount) }) : t('Check'),
+    checkCall: la.callAmount > 0 && la.canCall !== false ? t('Call {n}', { n: num(la.callAmount) }) : t('Check'),
     betRaise: pub && pub.currentBet === 0 ? t('Bet') : t('Raise to'),
   };
 }

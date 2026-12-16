@@ -22,16 +22,16 @@ import { withLanguageRender as __l10nRender } from "./l10n/menu.ts";
 // the match starts on. Online tables read the platform's clock (server.js's
 // deadlines are platform time).
 import "./classic.ts";
-import { clipboard, frame, levelSettings, onFixedUpdate, onPreferencesChange, onRender, onStart, onUpdate, preferences, setFixedRate, setTargetFps } from "starhermit:engine";
+import { clipboard, frame, levelSettings, onFixedUpdate, onPreferencesChange, onRender, onStart, onUpdate, preferences, setFixedRate } from "starhermit:engine";
 import { onAction, onKey, onPointerButton, onPointerMove, onTouch, primaryPointer } from "starhermit:input";
 import * as ui from "starhermit:ui";
 import { renderer } from "starhermit:scene";
 import { launchContext, onSessionEnded, requestSignIn, type Friend, type ReplaySummary, type RoomInvite, type Room } from "starhermit:platform";
 import { game, pokerRules, type LegalActions, type PublicState, type You } from "./classic.ts";
 import { OfflineTable } from "../src/offline.js";
-import { LobbyClient, TableClient, createPrivateTable, quickPlay } from "../src/online.js";
+import { LobbyClient, TableClient, createPrivateTable, quickPlay, sitAndGo } from "../src/online.js";
 import { ReplayEngine } from "../src/replay-engine.js";
-import { presetTotal } from "../src/table-utils.js";
+import { presetTotal, DEFAULT_SETUP, SETUP_VARIANTS, SETUP_TABLES, SETUP_RULES, cycleSetup } from "../src/table-utils.js";
 import type { TableModel } from "../src/table-model.js";
 import * as audio from "./audio.ts";
 import { T } from "./i18n.ts";
@@ -67,6 +67,8 @@ export const app = {
   notice: null as Text | null,
   helpOpen: false,
   aiCount: 0,
+  /** The chosen game, table size and rule twist (menu buttons). */
+  setup: { ...DEFAULT_SETUP } as { variant: string; table: number; rule: string },
   busy: false,
   error: null as Text | null,
   status: null as Text | null,
@@ -158,6 +160,9 @@ function pollInvites(force = false): void {
 }
 export function toggleHelp(): void { app.helpOpen = !app.helpOpen; }
 export function stepAi(d: number): void { app.aiCount = Math.min(5, Math.max(0, app.aiCount + d)); }
+export function cycleVariant(): void { app.setup.variant = cycleSetup(SETUP_VARIANTS, app.setup.variant); }
+export function cycleTable(): void { app.setup.table = cycleSetup(SETUP_TABLES, app.setup.table); }
+export function cycleRule(): void { app.setup.rule = cycleSetup(SETUP_RULES, app.setup.rule); }
 export function signIn(): void { void requestSignIn().catch(() => undefined); }
 export function copyInvite(): void {
   const link = platform.inviteLink();
@@ -167,11 +172,12 @@ export function copyInvite(): void {
 }
 
 /** Quick Play or a private table (with the chosen number of AI opponents). */
-export function goOnline(mode: "quick" | "private"): void {
+export function goOnline(mode: "quick" | "private" | "sit-and-go"): void {
   if (app.busy) return;
   app.busy = true;
   app.error = null;
-  const p = mode === "quick" ? quickPlay(platform.adapter, app.aiCount) : createPrivateTable(platform.adapter, app.aiCount);
+  const p = mode === "sit-and-go" ? sitAndGo(platform.adapter)
+    : mode === "quick" ? quickPlay(platform.adapter, app.aiCount, app.setup) : createPrivateTable(platform.adapter, app.aiCount, app.setup);
   p.then((room: Room) => {
     app.busy = false;
     if (app.screen !== "menu") return;
@@ -257,10 +263,10 @@ function seededRandom(seed: number): () => number {
   };
 }
 /** Play (signed out): a fresh offline match against five AI seats. */
-export function startOffline(): void {
+export function startOffline(sitAndGo = false): void {
   closeTable();
   const random = seededRandom(Math.imul(steps + 1, 0x9e3779b1) ^ 0x5eed);
-  const t = new OfflineTable({ game, now: () => clockMs, random });
+  const t = new OfflineTable({ game, now: () => clockMs, random, sitAndGo, setup: app.setup });
   app.offline = t;
   table3d.reset();
   resetTableUi();
@@ -306,7 +312,7 @@ export function leaveTable(): void {
   if (t) void t.leave();
   goMenu();
 }
-export function rematch(): void { startOffline(); }
+export function rematch(): void { startOffline((app.offline?.room.metadata as { format?: string } | undefined)?.format === "sit-and-go"); }
 function showTableError(message: string): void {
   app.tableError = { text: message, until: now() + 4 };
   announce(message, true);
@@ -488,7 +494,7 @@ export function stepEquity(): (number | null)[] | null {
   const step = v.steps[v.stepIdx];
   if (!step || !step.holes) return null;
   const holes = step.holes.map((h: number[] | null, i: number) => (h && !step.folded[i] ? h : null));
-  return equity.get(holes, step.board);
+  return equity.get(holes, step.board, step.variant);
 }
 
 // ------------------------------------------------------------------ keys and pads
@@ -579,20 +585,8 @@ onFixedUpdate(() => {
 
 let frameDt = 0;
 let lastVersion = -1;
-/** The game's frame cap (host API 1.49 setTargetFps, set only on a change): 30 on phone levels
- * (levelIndex <= 3) under a finger; none otherwise, the menu included (its casino flight is the
- * live scene). The table steps on the fixed update, so play is unchanged. The engine sets it
- * aside while its menus are open, and the player's frame-rate limit still applies. */
-let frameCap = -1;
-function capFrames(): void {
-  const cap = frame().levelIndex <= 3 && primaryPointer() === "coarse" ? 30 : 0;
-  if (cap === frameCap) return;
-  frameCap = cap;
-  setTargetFps(cap || null);
-}
 onUpdate((dt) => {
   frameDt = dt;
-  capFrames();
   applyLook();
   if (app.online) app.online.update();
   pollInvites();

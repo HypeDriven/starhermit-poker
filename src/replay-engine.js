@@ -63,6 +63,7 @@ export class ReplayEngine {
         reveal: extra.reveal || null,
         winners: extra.winners || null,
         holes,
+        variant: hand.variant || 'nlhe',
         folded: folded.slice(),
       });
     };
@@ -109,11 +110,11 @@ export class ReplayEngine {
   // Returns null for old replays without archived holes.
   equityForStep(handIdx, step) {
     if (!step || !step.holes || !this.rules.equity) return null;
-    const key = `${handIdx}|${step.board.length}|${step.folded.map((f) => (f ? 1 : 0)).join('')}`;
+    const key = `${handIdx}|${step.variant}|${step.board.length}|${step.folded.map((f) => (f ? 1 : 0)).join('')}`;
     if (!this._equityCache) this._equityCache = new Map();
     if (!this._equityCache.has(key)) {
       const holesBySeat = step.holes.map((h, i) => (h && !step.folded[i] ? h : null));
-      this._equityCache.set(key, this.rules.equity(holesBySeat, step.board));
+      this._equityCache.set(key, this.rules.equity(holesBySeat, step.board, 1000, step.variant));
     }
     return this._equityCache.get(key);
   }

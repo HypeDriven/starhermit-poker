@@ -103,13 +103,13 @@ interface GameHandlers {
 }
 export const adapter = {
   get userId(): string | null { return userId(); },
-  createRoom: (cfg: { teamCount: number; seatsPerTeam: number; backfillAfterSeconds: number; aiPlayers: number; metadata: JsonValue }): Promise<Room> =>
+  createRoom: (cfg: { teamCount: number; seatsPerTeam: number; backfillAfterSeconds: number; aiPlayers: number; backfillAiPlayers?: boolean; metadata: JsonValue }): Promise<Room> =>
     rooms.create({ ...cfg, isVisible: true }),
   openRoom: (id: string): Promise<Room> => rooms.open(id),
   startRoom: (id: string): Promise<Room> => rooms.start(id),
   leaveRoom: (id: string): Promise<void> => rooms.leave(id),
   getRoom: (id: string): Promise<Room | null> => rooms.get(id).then(lower),
-  quickJoin: (): Promise<Room | null> => rooms.quickJoin(),
+  quickJoin: (filter?: Parameters<typeof rooms.quickJoin>[0]): Promise<Room | null> => rooms.quickJoin(filter),
   myRoom: (): Promise<Room | null> => rooms.mine(),
   seat: (id: string, seats: { participantId: string; team: number; slot: number }[]): Promise<Room> => rooms.seat(id, seats),
   invite: (id: string, user: string): Promise<void> => rooms.invite(id, user),

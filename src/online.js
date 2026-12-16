@@ -23,16 +23,20 @@
 // objects are the engine's (status lobby | open | playing | closed).
 
 import { TableModel } from './table-model.js';
+import { setupMetadata, DEFAULT_SETUP } from './table-utils.js';
 
 export const MAX_SEATS = 6;
+export const BIGGEST_TABLE = 9;
 export const BACKFILL_AFTER_SECONDS = 45;
+const SIT_AND_GO_SEATS = 3;
 /** The platform disconnects a client that sends commands faster than the session's tick (1 Hz). */
 export const CMD_MIN_INTERVAL_MS = 1000;
 
 /** The poker config stored in the room's metadata (server.js readConfig). */
-export function roomMetadata(visibility) {
+export function roomMetadata(visibility, setup) {
   return {
-    variant: 'nlhe', startingStack: 10000, smallBlind: 50, bigBlind: 100, turnDurationSeconds: 30,
+    startingStack: 10000, smallBlind: 50, bigBlind: 100, turnDurationSeconds: 30,
+    ...setupMetadata(setup),
     visibility, // 'public' | 'private'
   };
 }
@@ -61,6 +65,9 @@ export function isHost(room, userId) {
 /** The host may start whenever the room is still in the lobby — even alone (empty seats become AI). */
 export function canStart(room, userId) {
   if (!room || room.status === 'playing' || room.status === 'closed') return false;
+  if (room.metadata?.format === 'sit-and-go' &&
+      (room.status !== 'open' || room.participants?.length !== SIT_AND_GO_SEATS ||
+       room.participants.some((p) => !p.userId || p.isAi))) return false;
   return isHost(room, userId);
 }
 
@@ -82,13 +89,17 @@ const conflict = (e) => {
 };
 
 /** The room config for a new table: N AI opponents seat a table of exactly 1 + N. */
-export function newRoom(visibility, aiPlayers = 0) {
+export function newRoom(visibility, aiPlayers = 0, setup = DEFAULT_SETUP) {
+  // A chosen table size locks the room's seats; the standard 6-handed table
+  // follows the AI stepper (N AI opponents seat 1 + N).
+  const locked = (setup.table || MAX_SEATS) !== MAX_SEATS;
+  const seats = locked ? setup.table : (aiPlayers > 0 ? 1 + aiPlayers : MAX_SEATS);
   return {
     teamCount: 1,
-    seatsPerTeam: aiPlayers > 0 ? 1 + aiPlayers : MAX_SEATS,
+    seatsPerTeam: seats,
     backfillAfterSeconds: BACKFILL_AFTER_SECONDS,
-    aiPlayers,
-    metadata: roomMetadata(visibility),
+    aiPlayers: Math.min(aiPlayers, seats - 1),
+    metadata: roomMetadata(visibility, setup),
   };
 }
 
@@ -103,11 +114,28 @@ async function recoverConflict(platform, e) {
 }
 
 /** Quick Play: join an open table, else create a public one with `aiPlayers` AI and open it. */
-export async function quickPlay(platform, aiPlayers = 0) {
+export async function quickPlay(platform, aiPlayers = 0, setup = DEFAULT_SETUP) {
   try {
-    const joined = await platform.quickJoin();
+    // The queue is keyed by the setup: only tables with the same game, size and rules match.
+    const joined = await platform.quickJoin({ metadata: { visibility: 'public', ...setupMetadata(setup) } });
     if (joined) return joined;
-    const room = await platform.createRoom(newRoom('public', aiPlayers));
+    const room = await platform.createRoom(newRoom('public', aiPlayers, setup));
+    return await platform.openRoom(room.id);
+  } catch (e) {
+    return recoverConflict(platform, e);
+  }
+}
+
+/** A separate three-player queue with no AI backfill. The referee rejects partial rosters. */
+export async function sitAndGo(platform) {
+  const metadata = { format: 'sit-and-go', visibility: 'tournament' };
+  try {
+    const joined = await platform.quickJoin({ teamCount: 1, seatsPerTeam: SIT_AND_GO_SEATS, metadata });
+    if (joined) return joined;
+    const room = await platform.createRoom({
+      teamCount: 1, seatsPerTeam: SIT_AND_GO_SEATS, aiPlayers: 0, backfillAiPlayers: false,
+      backfillAfterSeconds: 300, metadata,
+    });
     return await platform.openRoom(room.id);
   } catch (e) {
     return recoverConflict(platform, e);
@@ -115,9 +143,9 @@ export async function quickPlay(platform, aiPlayers = 0) {
 }
 
 /** Private Table: a lobby room the host fills with invites and starts by hand. */
-export async function createPrivateTable(platform, aiPlayers = 0) {
+export async function createPrivateTable(platform, aiPlayers = 0, setup = DEFAULT_SETUP) {
   try {
-    return await platform.createRoom(newRoom('private', aiPlayers));
+    return await platform.createRoom(newRoom('private', aiPlayers, setup));
   } catch (e) {
     return recoverConflict(platform, e);
   }
@@ -163,6 +191,7 @@ export class LobbyClient {
   get host() { return isHost(this.room, this.userId); }
   get seatCount() { return seatCountOf(this.room); }
   get participants() { return (this.room && this.room.participants) || []; }
+  get isSitAndGo() { return this.room?.metadata?.format === 'sit-and-go'; }
   get visibility() {
     const m = this.room && this.room.metadata;
     return m && typeof m === 'object' && m.visibility === 'private' ? 'private' : 'public';
@@ -196,6 +225,7 @@ export class LobbyClient {
   }
 
   _onRoster(room) {
+    if (this._handedOff) return;
     this.room = { ...this.room, ...room };
     this.ready.prune(this.participants);
     if (this.selectedAi && !this.participants.some((p) => p.id === this.selectedAi && p.isAi)) this.selectedAi = null;
@@ -204,6 +234,10 @@ export class LobbyClient {
       this._emit('onPlaying', this.room);
     } else if (this.room.status === 'closed') {
       this.unavailable = true;
+    } else if (this.isSitAndGo && this.canStart) {
+      // Hosted matchmaking normally starts on the last join. This also
+      // covers a full roster received before the platform binds its session.
+      void this.start();
     }
     this._emit('onChange');
   }

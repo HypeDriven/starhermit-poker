@@ -38,12 +38,13 @@ import { actionLabels, seatBadges, tableStatus } from "../src/table-model.js";
 import { REPLAY_SPEEDS } from "../src/replay-engine.js";
 import { serverMessage } from "../src/i18n.js";
 import { N, Num, T } from "./i18n.ts";
+import type { MatchResult } from "./classic.ts";
 import * as platform from "./platform.ts";
 import * as menu3d from "./menu3d.ts";
 import {
   act, actBetRaise, actCheckCall, answerInvite, app, canAggro, copyInvite, copyShareLink, fresh, goHand, goMenu, goOnline,
   goStep, hasOtherHumans, later, leaveTable, legal, lobbyInvite, lobbyLeave, lobbyOpen, lobbyStart, myId, openReplay, preset, pub,
-  rematch, sendChat, setSpeed, showLeaderboard, showReplays, signIn, stage, startOffline, stepAi, stepEquity, tableModel,
+  cycleRule, cycleTable, cycleVariant, rematch, sendChat, setSpeed, showLeaderboard, showReplays, signIn, stage, startOffline, stepAi, stepEquity, tableModel,
   toggleBoardFriends, toggleHelp, toggleMute, togglePlay, toggleVoice, turnBoard, you,
 } from "./main.ts";
 
@@ -206,6 +207,7 @@ function menuScreen(full: number, L: Layout): void {
   if (app.notice) note(app.notice(), w, "menu-note-bold", "menu-notice");
   const btns: Btn[] = signed ? [
     { id: "btn-quick", text: T("Quick Play"), style: "btn-cine-primary big", act: () => goOnline("quick"), disabled: app.busy },
+    { id: "btn-sit-and-go", text: T("Sit & Go"), style: "btn-cine", act: () => goOnline("sit-and-go"), disabled: app.busy },
     { id: "btn-private", text: T("Private Table"), style: "btn-cine big", act: () => goOnline("private"), disabled: app.busy },
     { id: "btn-board", text: T("Leaderboard"), style: "btn-cine", act: showLeaderboard },
     { id: "btn-replays", text: T("Replays"), style: "btn-cine", act: showReplays },
@@ -213,12 +215,18 @@ function menuScreen(full: number, L: Layout): void {
     ...(platform.inviteLink() ? [{ id: "btn-invite", text: T("starhermit.invite"), style: "btn-cine", act: copyInvite }] : []),
     { id: "btn-settings", text: T("Settings"), style: "btn-cine", act: () => __l10nOptions() },
   ] : [
-    { id: "btn-play", text: T("Play"), style: "btn-cine-primary big", act: startOffline },
+    { id: "btn-play", text: T("Play"), style: "btn-cine-primary big", act: () => startOffline() },
+    { id: "btn-sit-and-go-practice", text: T("Practice Sit & Go"), style: "btn-cine", act: () => startOffline(true) },
     { id: "btn-signin", text: T("starhermit.signIn"), style: "btn-cine", act: signIn },
     { id: "btn-help", text: T("How to play"), style: "btn-cine", act: toggleHelp, selected: app.helpOpen },
     { id: "btn-settings", text: T("Settings"), style: "btn-cine", act: () => __l10nOptions() },
   ];
   flow("menu-actions", btns, w, 12, "center");
+  flow("menu-setup", [
+    { id: "btn-variant", text: T("Game: {value}", { value: variantName(app.setup.variant) }), style: "btn-cine", act: cycleVariant },
+    { id: "btn-table", text: T("Table: {value}", { value: tableName(app.setup.table) }), style: "btn-cine", act: cycleTable },
+    { id: "btn-rule", text: T("Rules: {value}", { value: ruleName(app.setup.rule) }), style: "btn-cine", act: cycleRule },
+  ], w, 12, "center");
   if (app.status) note(app.status(), w, "menu-note-small", "menu-status");
   if (app.helpOpen) helpPanel(Math.min(w, 640));
   if (signed) {
@@ -257,7 +265,7 @@ function lobbyScreen(w: number, L: Layout): void {
   const l = app.lobby;
   if (!l) return;
   const room = l.room;
-  heading("h1", T(l.visibility === "private" ? "Private table" : "Public table"), w);
+  heading("h1", l.isSitAndGo ? T("Sit & Go") : T(l.visibility === "private" ? "Private table" : "Public table"), w);
   if (l.unavailable) {
     ui.column("lobby-stop", () => para(T("This table is no longer available — leave it to return to the menu."), w - 26, "body"), { style: "online-stop", width: w });
   }
@@ -265,7 +273,8 @@ function lobbyScreen(w: number, L: Layout): void {
   if (room.status) parts.push(T("Status: {status}", { status: T("room." + room.status.charAt(0).toUpperCase() + room.status.slice(1)) }));
   const participants = l.participants;
   parts.push(T("{n}/{total} seats", { n: participants.length, total: l.seatCount }));
-  if (room.status === "open") parts.push(T("open for matchmaking (AI backfill ~{s}s after opening)", { s: room.backfillAfterSeconds ?? 45 }));
+  if (l.isSitAndGo) parts.push(T("Starts when three players are seated. Blinds rise every three hands."));
+  else if (room.status === "open") parts.push(T("open for matchmaking (AI backfill ~{s}s after opening)", { s: room.backfillAfterSeconds ?? 45 }));
   if (!l.connected && !l.unavailable) parts.push(T("reconnecting…"));
   para(parts.join(" · "), w, "muted", "lobby-status");
   // The seat grid (three across, two on narrow screens).
@@ -320,7 +329,7 @@ function lobbyScreen(w: number, L: Layout): void {
   const host = l.host;
   const acts: Btn[] = [
     { id: "btn-ready", text: l.selfReady ? T("Unready") : T("Ready"), act: () => l.sendReady(!l.selfReady) },
-    ...(host ? [{ id: "btn-start", text: T("Start table"), style: "btn-primary", act: lobbyStart, disabled: !l.canStart }] : []),
+    ...(host && !l.isSitAndGo ? [{ id: "btn-start", text: T("Start table"), style: "btn-primary", act: lobbyStart, disabled: !l.canStart }] : []),
     ...(host && room.status === "lobby" ? [{ id: "btn-open", text: T("Open to matchmaking"), act: lobbyOpen }] : []),
     { id: "btn-lobby-leave", text: T("Leave table"), act: lobbyLeave },
   ];
@@ -498,30 +507,52 @@ function centerInfo(L: Layout, mode: Mode, sx: number, sy: number, sw: number, s
       if (stopped) ui.column("stop-note", () => para(T("This table is no longer available — leave it to return to the menu."), cw - 26, "body"), { style: "online-stop", width: cw });
       if (!p) return;
       ui.column("pot", () => ui.style(__l10nStyle("pot-text")).label(T("Pot {n}", { n: Num(p.pot) })), { style: "pot", align: "center" });
-      if (p.matchResult) {
-        const r0 = p.matchResult;
-        const winner = app.offline && r0.winnerUserId === "local-player" ? T("You") : (r0.winnerName || "–");
-        ui.style(__l10nStyle("match-result")).label(T("Winner: {name}", { name: winner }));
-        if (app.lbLine) ui.style(__l10nStyle("match-lb")).label(app.lbLine());
-        if (app.offline) button({ id: "btn-rematch", text: T("New match"), style: "btn-primary", act: rematch });
+      if (p.blindLevel && p.config && !p.matchResult) {
+        ui.style(__l10nStyle("pot-text")).label(T("Level {n} · Blinds {small}/{big}", {
+          n: p.blindLevel, small: Num(p.config.smallBlind), big: Num(p.config.bigBlind),
+        }));
       }
+      if (p.matchResult && !p.blindLevel) matchOutcome(p.matchResult, cw);
     }, { align: "center", spacing: 6 });
     remember(k, r, L.sc);
   });
 }
 
+function matchOutcome(result: MatchResult, w: number): void {
+  const winner = app.offline && result.winnerUserId === "local-player" ? T("You") : (result.winnerName || "–");
+  para(T("Winner: {name}", { name: winner }), w, "match-result");
+  if (result.prizeChips) para(T("Prize: {n} play chips", { n: Num(result.prizeChips) }), w, "match-lb");
+  if (app.lbLine) para(app.lbLine(), w, "match-lb");
+  if (app.offline) button({ id: "btn-rematch", text: T("New match"), style: "btn-primary", act: rematch });
+}
+
+function variantName(v: string): string {
+  return v === "plo" ? T("Pot-limit Omaha") : v === "plhe" ? T("Pot-limit Hold'em") : T("No-limit Hold'em");
+}
+function tableName(n: number): string { return n === 2 ? T("Heads-up") : T("{n}-handed", { n }); }
+function ruleName(r: string): string {
+  return r === "pushOrFold" ? T("Push or fold") : r === "winTheButton" ? T("Win the Button") : T("Standard");
+}
+
 /** The action bar: Fold, Check / Call, Bet / Raise, All-in, the bet slider with its amount, and the presets. */
 function actionBar(w: number, mode: Mode): void {
-  const la = legal();
   const p = pub();
-  const myTurn = !!la;
-  const labels = actionLabels(la, p) as { checkCall: string; betRaise: string };
   const pad = mode === "short" ? 7 : 11;
   const inner = w - 2 * pad - 2;
+  if (p?.blindLevel && p.matchResult) {
+    const result = p.matchResult;
+    ui.column("tournament-result", () => matchOutcome(result, inner), {
+      style: "action-bar", width: w, align: "center", spacing: 6, padding: pad,
+    });
+    return;
+  }
+  const la = legal();
+  const myTurn = !!la;
+  const labels = actionLabels(la, p) as { checkCall: string; betRaise: string };
   const buttons = (bw: number, perRow: number): void => {
     const list: Btn[] = [
       { id: "act-fold", text: T("Fold"), style: "act-fold", act: () => act("fold"), disabled: !myTurn || !la!.canFold },
-      { id: "act-check", text: labels.checkCall, style: "act", act: actCheckCall, disabled: !myTurn || !(la!.canCheck || la!.callAmount > 0) },
+      { id: "act-check", text: labels.checkCall, style: "act", act: actCheckCall, disabled: !myTurn || !(la!.canCheck || (la!.callAmount > 0 && la!.canCall !== false)) },
       { id: "act-bet", text: labels.betRaise, style: "act-primary", act: actBetRaise, disabled: !myTurn || !canAggro() },
       { id: "act-allin", text: T("All-in"), style: "act", act: () => act("all-in"), disabled: !myTurn || la!.canAllIn === false || la!.maximumAmount <= 0 },
     ];

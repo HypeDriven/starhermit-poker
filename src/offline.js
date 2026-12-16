@@ -12,9 +12,10 @@
 
 import { TableModel } from './table-model.js';
 import { t } from './i18n.js';
+import { setupMetadata, DEFAULT_SETUP } from './table-utils.js';
 
 export const USER_ID = 'local-player';
-export const AI_NAMES = ['Ada', 'Ben', 'Cleo', 'Dex', 'Eva'];
+export const AI_NAMES = ['Ada', 'Ben', 'Cleo', 'Dex', 'Eva', 'Fay', 'Gus', 'Hal'];
 export const OFFLINE_CONFIG = Object.freeze({
   startingStack: 10000, smallBlind: 50, bigBlind: 100, turnDurationSeconds: 30,
 });
@@ -24,7 +25,7 @@ export class OfflineTable {
   /**
    * game: server.js's globalThis.game; now(): ms; random(): [0, 1).
    */
-  constructor({ game, now, random }) {
+  constructor({ game, now, random, sitAndGo = false, setup = DEFAULT_SETUP }) {
     this.game = game;
     this.now = now;
     this.random = random;
@@ -36,12 +37,13 @@ export class OfflineTable {
       now,
       nameOf: (w, youSeat) => (w.userId === USER_ID || (w.userId === undefined && w.seat === youSeat) ? t('You') : null),
     });
+    const seats = sitAndGo ? 3 : (setup.table || 6);
     this.room = {
       roomId: 'local-room',
-      metadata: { ...OFFLINE_CONFIG },
+      metadata: sitAndGo ? { ...OFFLINE_CONFIG, format: 'sit-and-go' } : { ...OFFLINE_CONFIG, ...setupMetadata(setup) },
       roster: [
         { userId: USER_ID, name: 'You', team: 0, slot: 0 },
-        ...AI_NAMES.map((name, i) => ({ userId: null, name, team: 0, slot: i + 1, ai: true })),
+        ...AI_NAMES.slice(0, seats - 1).map((name, i) => ({ userId: null, name, team: 0, slot: i + 1, ai: true })),
       ],
     };
   }

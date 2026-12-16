@@ -30,7 +30,7 @@ import {
   type Material, type Object3D, type Texture,
 } from "starhermit:scene";
 import type { PublicState, You } from "./classic.ts";
-import { seatUnit, seatVisual, visibleCardsForSeat } from "../src/table-utils.js";
+import { seatUnit, seatVisual, visibleCardsForSeat, holeCount } from "../src/table-utils.js";
 import { MOTE_MAX, STAR_MAX, particleCounts, type Look } from "./quality.ts";
 
 const TABLE_RX = 4.35;
@@ -172,7 +172,7 @@ boardGroup.position.y = 0.37;
 const potGroup = new Group();
 potGroup.position.y = 0.36;
 const seatGroups: Group[] = [];
-for (let v = 0; v < 6; v++) {
+for (let v = 0; v < 9; v++) {
   const g = new Group();
   const { x, y } = seatUnit(v);
   g.position.set(x * SEAT_RX, 0.37, y * SEAT_RZ);
@@ -537,12 +537,14 @@ export function update(pub: PublicState, you: You | null, redraw = false): void 
     const v = seatVisual(seat.seat, youSeat, seatCount);
     const g = seatGroups[v];
     if (!g) continue;
-    const cards = visibleCardsForSeat(seat, you) as number[] | null;
+    const nHole = holeCount(pub.config?.variant);
+    const cards = visibleCardsForSeat(seat, you, nHole) as number[] | null;
     if (cards) {
       cards.forEach((c, index) => {
         const mesh = makeCard(c);
-        mesh.position.set((index - 0.5) * 0.39, index * 0.012, 0);
-        mesh.rotation.y = (index - 0.5) * -0.17;
+        const mid = (cards.length - 1) / 2, step = cards.length > 2 ? 0.26 : 0.39;
+        mesh.position.set((index - mid) * step, index * 0.012, 0);
+        mesh.rotation.y = (index - mid) * (cards.length > 2 ? -0.1 : -0.17);
         mesh.scale.setScalar(v === 0 ? 1.5 : 0.84);
         if (v === 0) {
           // Your own cards float off the near rail, tilted toward the camera.

@@ -19,6 +19,7 @@ const unq = (m) => (m[1] ?? m[2]).replace(/\\'/g, "'").replace(/\\"/g, '"');
 // Rejections the rules engine (server.js) can send to a player.
 export const SERVER_MESSAGES = [
   'No active session state', 'Malformed command', 'Stale state version', 'The match is over',
+  'Sit & Go needs three players.', 'Sit-out is unavailable in Sit & Go.',
   'You are not seated at this table', 'This seat is played by the AI', 'enabled must be a boolean',
   'No hand is running', 'It is not your turn', 'You have folded', 'You are all-in', 'You are eliminated',
   'amount must be a non-negative safe integer',
@@ -27,7 +28,7 @@ export const SERVER_MESSAGES = [
   'Cannot bet — there is already a bet this round', 'Cannot check — there is a bet to call',
   'Cannot raise — use bet', 'Nothing to call', 'Raise amount must be a non-negative integer',
   'Raise exceeds your stack', 'Raise must exceed the current bet',
-  'Minimum bet is {n}', 'Minimum raise total is {n}', 'Unknown command: {name}',
+  'Minimum bet is {n}', 'Minimum raise total is {n}', 'Pot-limit: the largest total is {n}', 'Push or fold: go all-in or fold', 'Unknown command: {name}',
 ];
 
 export function usedKeys() {

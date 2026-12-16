@@ -112,7 +112,7 @@ for (const v of views) {
     }
     await shot('played');
     // Then shove every turn to the result.
-    const end = Date.now() + 240000;
+    const end = Date.now() + 540000;
     while (Date.now() < end) {
       if (await page.getByText(/^Winner:/).count()) break;
       const shove = await enabled(/^All-in$/);

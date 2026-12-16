@@ -287,8 +287,24 @@ globalThis.pokerRules = (function () {
   };
 
   // Best evaluation for a player: 2 hole cards + board (3-5 cards).
-  rules.evaluateHoldem = function (holeCards, board) {
-    return rules.evaluate(holeCards.concat(board));
+  rules.evaluateHoldem = function (holeCards, board, variant) {
+    if (variant !== 'plo') return rules.evaluate(holeCards.concat(board));
+    // Omaha: exactly two hole cards and exactly three board cards.
+    let best = null;
+    const nb = board.length;
+    for (let a = 0; a < holeCards.length; a++) {
+      for (let b = a + 1; b < holeCards.length; b++) {
+        for (let x = 0; x < nb; x++) {
+          for (let y = x + 1; y < nb; y++) {
+            for (let z = y + 1; z < nb; z++) {
+              const ev = rules.evaluate([holeCards[a], holeCards[b], board[x], board[y], board[z]]);
+              if (!best || rules.compareScores(ev.score, best.score) > 0) best = ev;
+            }
+          }
+        }
+      }
+    }
+    return best || rules.evaluate(holeCards.concat(board));
   };
 
   // --- equity ----------------------------------------------------------------
@@ -298,7 +314,7 @@ globalThis.pokerRules = (function () {
   // ties split the pot fraction. Exact enumeration of the remaining deck when
   // two or fewer board cards are unknown; otherwise a fixed-seed Monte Carlo,
   // so replays render identical numbers every time. Deterministic, no ctx.
-  rules.equity = function (holesBySeat, board, iterations = 1000) {
+  rules.equity = function (holesBySeat, board, iterations = 1000, variant = 'nlhe') {
     const active = [];
     const known = new Set(board);
     holesBySeat.forEach((h, i) => {
@@ -322,7 +338,7 @@ globalThis.pokerRules = (function () {
       let best = null;
       let leaders = [];
       for (const i of active) {
-        const ev = rules.evaluateHoldem(holesBySeat[i], fullBoard);
+        const ev = rules.evaluateHoldem(holesBySeat[i], fullBoard, variant);
         if (!best || rules.compareScores(ev.score, best) > 0) {
           best = ev.score;
           leaders = [i];
@@ -422,7 +438,19 @@ const DEFAULT_CONFIG = {
   smallBlind: 50,
   bigBlind: 100,
   turnDurationSeconds: 30,
+  pushOrFold: false,
+  winTheButton: false,
 };
+const VARIANTS = ['nlhe', 'plhe', 'plo'];
+const TABLE_SIZES = [2, 3, 4, 6, 8, 9];
+const PUSH_FOLD_BIG_BLINDS = 10;
+const SIT_AND_GO_BLINDS = [
+  [25, 50], [50, 100], [100, 200], [150, 300],
+  [250, 500], [400, 800], [600, 1200], [1000, 2000],
+];
+const SIT_AND_GO_SEATS = 3;
+const SIT_AND_GO_STACK = 1000;
+const HANDS_PER_BLIND_LEVEL = 3;
 
 function fail(message) {
   return { ok: false, error: message };
@@ -453,13 +481,22 @@ function makeSeat(rosterEntry, config) {
 function readConfig(metadata) {
   const m = metadata || {};
   const cfg = Object.assign({}, DEFAULT_CONFIG);
+  if (m.format === 'sit-and-go') {
+    const [smallBlind, bigBlind] = SIT_AND_GO_BLINDS[0];
+    return { ...cfg, format: m.format, startingStack: SIT_AND_GO_STACK, smallBlind, bigBlind };
+  }
   for (const k of Object.keys(DEFAULT_CONFIG)) {
-    if (k === 'variant') continue;
+    if (k === 'variant' || k === 'pushOrFold' || k === 'winTheButton') continue;
     if (Number.isSafeInteger(m[k]) && m[k] > 0) cfg[k] = m[k];
   }
   if (cfg.smallBlind >= cfg.bigBlind) cfg.smallBlind = Math.max(1, cfg.bigBlind >> 1);
   if (cfg.startingStack < cfg.bigBlind * 2) cfg.startingStack = cfg.bigBlind * 20;
-  cfg.variant = 'nlhe';
+  cfg.variant = VARIANTS.includes(m.variant) ? m.variant : 'nlhe';
+  // Win the Button: the winner of the pot takes the button next hand.
+  if (m.winTheButton === true) cfg.winTheButton = true;
+  // Push or fold: a short stack's preflop choices are all-in or fold.
+  if (m.pushOrFold === true) cfg.pushOrFold = true;
+  if (TABLE_SIZES.includes(m.tableSize)) cfg.tableSize = m.tableSize;
   return cfg;
 }
 
@@ -540,7 +577,11 @@ function publicProjection(state) {
       smallBlind: state.config.smallBlind,
       bigBlind: state.config.bigBlind,
       startingStack: state.config.startingStack,
+      variant: state.config.variant,
+      pushOrFold: !!state.config.pushOrFold,
+      winTheButton: !!state.config.winTheButton,
     },
+    ...(state.config.format === 'sit-and-go' ? { blindLevel: blindLevel(state.handNumber) + 1 } : {}),
     recentLog: state.log.slice(-30),
   };
 }
@@ -704,6 +745,10 @@ function logAction(state, seat, action, amount) {
     [state.actionSeq, state.handNumber, seat, action, amount || 0], LIMITS.actionLog);
 }
 
+function blindLevel(handNumber) {
+  return Math.min(SIT_AND_GO_BLINDS.length - 1, Math.floor(Math.max(0, handNumber - 1) / HANDS_PER_BLIND_LEVEL));
+}
+
 // Start a new hand: advance the button, post blinds, shuffle and deal with
 // randomness derived ONLY from ctx.random, set the first actor and deadline.
 // Returns true when a hand was started.
@@ -721,6 +766,9 @@ function startHand(state, ctx) {
   if (eligible.length < 2) return false; // match completion is handled by the caller
 
   state.handNumber += 1;
+  if (state.config.format === 'sit-and-go') {
+    [state.config.smallBlind, state.config.bigBlind] = SIT_AND_GO_BLINDS[blindLevel(state.handNumber)];
+  }
   state.hand = newHandState();
   const hand = state.hand;
   hand.live = true;
@@ -729,8 +777,12 @@ function startHand(state, ctx) {
   // Button: first hand picks via the host rng, then rotates to the next
   // eligible seat.
   const rng = rules.mulberry32(rules.deriveSeed(ctx.random, state.handNumber));
+  const claim = state.config.winTheButton ? state.nextButtonSeat : undefined;
+  state.nextButtonSeat = undefined;
   if (state.dealerSeat < 0) {
     state.dealerSeat = eligible[Math.floor(rng() * eligible.length)];
+  } else if (Number.isInteger(claim) && eligible.includes(claim)) {
+    state.dealerSeat = claim;
   } else {
     state.dealerSeat = nextSeat(state, state.dealerSeat,
       (i) => eligible.includes(i));
@@ -747,7 +799,8 @@ function startHand(state, ctx) {
   // Shuffle and deal one card at a time starting at the small blind.
   hand.deck = rules.shuffle(rules.freshDeck(), rng);
   hand.holes = state.seats.map(() => null);
-  for (let round = 0; round < 2; round++) {
+  const holeCount = state.config.variant === 'plo' ? 4 : 2;
+  for (let round = 0; round < holeCount; round++) {
     let seat = sbSeat;
     for (let k = 0; k < eligible.length; k++) {
       if (!hand.holes[seat]) hand.holes[seat] = [];
@@ -838,6 +891,24 @@ function raiseReopened(state, seatIndex) {
   return s.lastActionSeq < 0 || state.hand.lastFullRaiseSeq > s.lastActionSeq;
 }
 
+// Push or fold: preflop, a seat whose whole stack is at most ten big blinds
+// may only fold or go all-in (checking a free big blind stays legal).
+function isPushFold(state, seatIndex) {
+  const s = state.seats[seatIndex];
+  return !!state.config.pushOrFold && state.hand.street === 'preflop' &&
+    s.roundCommit + s.stack <= PUSH_FOLD_BIG_BLINDS * state.config.bigBlind;
+}
+
+// Pot-limit hold'em and Omaha: the largest legal new round total is the
+// current bet plus the pot after calling (a bet is at most the pot).
+function raiseCap(state, seatIndex) {
+  const s = state.seats[seatIndex];
+  if (state.config.variant === 'nlhe') return s.roundCommit + s.stack;
+  const pot = state.seats.reduce((t, x) => t + x.handCommit, 0);
+  const toCall = Math.max(0, state.hand.currentBet - s.roundCommit);
+  return state.hand.currentBet + pot + toCall;
+}
+
 // Legal-action guidance for the acting seat (also drives the client UI).
 function legalActions(state, seatIndex) {
   const hand = state.hand;
@@ -847,18 +918,26 @@ function legalActions(state, seatIndex) {
   const canBet = hand.currentBet === 0 && s.stack > 0;
   const canRaise = hand.currentBet > 0 && maxTotal > hand.currentBet &&
     raiseReopened(state, seatIndex);
+  const pushFold = isPushFold(state, seatIndex);
+  const cap = raiseCap(state, seatIndex);
+  const aggressive = canBet || canRaise;
+  const maximumAmount = pushFold || !aggressive ? maxTotal : Math.min(maxTotal, cap);
+  const minimumAmount = pushFold && aggressive ? maxTotal : (canBet
+    ? Math.min(state.config.bigBlind, maximumAmount)
+    : (canRaise ? Math.min(hand.currentBet + hand.lastFullRaise, maximumAmount) : maxTotal));
   return {
     canFold: true,
     canCheck: toCall === 0,
     callAmount: Math.max(0, Math.min(toCall, s.stack)),
+    canCall: toCall > 0 && (!pushFold || toCall >= s.stack),
     canBet,
     canRaise,
-    // A shove is legal if it is only a call, or if aggressive action is open.
-    canAllIn: maxTotal > 0 && (maxTotal <= hand.currentBet || canBet || canRaise),
-    minimumAmount: canBet
-      ? Math.min(state.config.bigBlind, maxTotal)
-      : (canRaise ? Math.min(hand.currentBet + hand.lastFullRaise, maxTotal) : maxTotal),
-    maximumAmount: maxTotal,
+    // A shove is legal if it is only a call, or if aggressive action is open
+    // and (pot-limit) the whole stack fits under the cap.
+    canAllIn: maxTotal > 0 && (maxTotal <= hand.currentBet || (aggressive && maxTotal <= maximumAmount)),
+    pushFold,
+    minimumAmount,
+    maximumAmount,
   };
 }
 
@@ -873,6 +952,10 @@ function applyPlayerAction(state, seatIndex, type, amount) {
 
   let action = type;
   let newTotal = null;
+  const pushFold = isPushFold(state, seatIndex);
+  const cap = raiseCap(state, seatIndex);
+  const capError = () => `Pot-limit: the largest total is ${cap}`;
+  const pfError = 'Push or fold: go all-in or fold';
 
   if (type === 'fold') {
     s.folded = true;
@@ -880,6 +963,7 @@ function applyPlayerAction(state, seatIndex, type, amount) {
     if (toCall > 0) return { error: 'Cannot check — there is a bet to call' };
   } else if (type === 'call') {
     if (toCall <= 0) return { error: 'Nothing to call' };
+    if (pushFold && toCall < s.stack) return { error: pfError };
     newTotal = s.roundCommit + Math.min(toCall, s.stack);
   } else if (type === 'bet') {
     if (hand.currentBet !== 0) return { error: 'Cannot bet — there is already a bet this round' };
@@ -889,6 +973,8 @@ function applyPlayerAction(state, seatIndex, type, amount) {
       return { error: `Minimum bet is ${state.config.bigBlind}` };
     }
     if (amount <= 0) return { error: 'Bet must be positive' };
+    if (pushFold && amount !== maxTotal) return { error: pfError };
+    if (amount > cap) return { error: capError() };
     newTotal = amount;
   } else if (type === 'raise') {
     if (hand.currentBet === 0) return { error: 'Cannot raise — use bet' };
@@ -902,9 +988,12 @@ function applyPlayerAction(state, seatIndex, type, amount) {
     if (!raiseReopened(state, seatIndex) && amount > hand.currentBet) {
       return { error: 'Action is closed — a full raise has not occurred since your last action' };
     }
+    if (pushFold && amount !== maxTotal) return { error: pfError };
+    if (amount > cap) return { error: capError() };
     newTotal = amount;
   } else if (type === 'all-in') {
     newTotal = maxTotal;
+    if (newTotal > cap && newTotal > hand.currentBet && !pushFold) return { error: capError() };
     if (hand.currentBet === 0) action = 'bet';
     else if (newTotal > hand.currentBet) {
       if (!raiseReopened(state, seatIndex)) {
@@ -1056,6 +1145,20 @@ function finishHand(state, ctx, ev, { winnerSeats, description, revealed, potsWo
   }
   for (const s of state.seats) { s.handCommit = 0; s.roundCommit = 0; }
 
+  if (state.config.winTheButton) {
+    // Largest payout takes the button; ties go to the seat closest clockwise
+    // from the current button.
+    const n = state.seats.length;
+    let pick = -1;
+    for (const seat of winnerSeats) {
+      const amt = potsWon[seat] || 0;
+      if (pick < 0 || amt > (potsWon[pick] || 0)
+        || (amt === (potsWon[pick] || 0)
+          && (seat - state.dealerSeat + n) % n < (pick - state.dealerSeat + n) % n)) pick = seat;
+    }
+    state.nextButtonSeat = pick >= 0 ? pick : undefined;
+  }
+
   const hand = state.hand;
   hand.live = false;
   hand.reveal = revealed;
@@ -1088,11 +1191,13 @@ function finishHand(state, ctx, ev, { winnerSeats, description, revealed, potsWo
     bb: hand.bigBlindSeat,
     board: hand.board.slice(),
     holes: hand.holes.map((h) => (h ? h.slice() : null)),
+    ...(state.config.variant !== 'nlhe' ? { variant: state.config.variant } : {}),
     actions: state.log.filter((l) => l[1] === state.handNumber)
       .map((l) => [l[2], l[3], l[4]]),
     reveal: revealed,
     winners,
     pot: totalPot,
+    ...(state.config.format === 'sit-and-go' ? { blinds: [state.config.smallBlind, state.config.bigBlind] } : {}),
   }, LIMITS.handHistory);
 
   ev.push({
@@ -1139,7 +1244,7 @@ function finishHandShowdown(state, ctx, ev) {
   // Evaluate every contesting hand.
   const scores = {};
   for (const i of contesting) {
-    scores[i] = rules.evaluateHoldem(state.hand.holes[i], state.hand.board);
+    scores[i] = rules.evaluateHoldem(state.hand.holes[i], state.hand.board, state.config.variant);
   }
 
   // Showdown reveals every contesting hand plus voluntary folded shows.
@@ -1251,6 +1356,11 @@ function finalizeMatch(state, ctx, winnerSeat) {
 
   const eloBefore = {};
   const eloAfter = {};
+  const winner = state.seats[winnerSeat];
+  // Practice uses the same tournament rules, without account prizes. A
+  // player who leaves cannot collect a prize their replacement AI wins.
+  const prizeChips = state.config.format === 'sit-and-go' && winner?.userId && !winner.left && !winner.ai &&
+    state.seats.every((seat) => seat.userId) ? SIT_AND_GO_STACK * SIT_AND_GO_SEATS : 0;
   const placements = order.map((seatIndex, idx) => {
     const s = state.seats[seatIndex];
     const entry = {
@@ -1276,6 +1386,7 @@ function finalizeMatch(state, ctx, winnerSeat) {
     winnerUserId: winnerSeat >= 0 ? state.seats[winnerSeat].userId : null,
     winnerName: winnerSeat >= 0 ? state.seats[winnerSeat].name : null,
     hands: state.handNumber,
+    ...(state.config.format === 'sit-and-go' ? { prizeChips } : {}),
     endReason: 'last-player-with-chips',
     finalStacks: state.seats.map((s) => s.stack),
     placements,
@@ -1337,6 +1448,10 @@ function updateStats(state, ctx, playerStates, { handEnded, matchEnded }) {
       doc.elo = p.eloAfter;
       if (p.place === 1) {
         doc.wins += 1;
+        if (state.matchResult.prizeChips > 0) {
+          const balance = Number.isSafeInteger(doc.tournamentChipsWon) && doc.tournamentChipsWon >= 0 ? doc.tournamentChipsWon : 0;
+          doc.tournamentChipsWon = Math.min(Number.MAX_SAFE_INTEGER, balance + state.matchResult.prizeChips);
+        }
         doc.currentStreak += 1;
         doc.bestStreak = Math.max(doc.bestStreak, doc.currentStreak);
       } else {
@@ -1445,6 +1560,15 @@ function aiStrength(state, seatIndex) {
   const hole = hand.holes[seatIndex];
   if (!hole) return 0;
 
+  if (hand.street === 'preflop' && hole.length > 2) {
+    // Omaha: ranks, pairs, suitedness and connection across the four cards.
+    const ranks = hole.map((c) => c % 13).sort((a, b) => b - a);
+    let score = ranks[0] + ranks[1] - 6;
+    if (ranks[0] === ranks[1] || ranks[2] === ranks[3] || ranks[1] === ranks[2]) score += 3;
+    if (new Set(hole.map((c) => (c / 13) | 0)).size <= 2) score += 3;
+    if (ranks[0] - ranks[3] <= 4) score += 3;
+    return Math.max(0.1, Math.min(0.9, score / 28 + 0.1));
+  }
   if (hand.street === 'preflop') {
     const r1 = Math.max(hole[0] % 13, hole[1] % 13);
     const r2 = Math.min(hole[0] % 13, hole[1] % 13);
@@ -1462,7 +1586,7 @@ function aiStrength(state, seatIndex) {
   }
 
   // Postflop: made hand + draws.
-  const made = rules.evaluateHoldem(hole, hand.board);
+  const made = rules.evaluateHoldem(hole, hand.board, state.config.variant);
   let strength = [0.05, 0.35, 0.52, 0.62, 0.72, 0.78, 0.85, 0.93, 0.99][made.category];
   // Top-pair-or-better kickers nudge pairs/trips.
   if (made.category >= 1 && made.category <= 3 && made.score[1] >= 10) strength += 0.04;
@@ -1488,6 +1612,21 @@ function aiStrength(state, seatIndex) {
 // inside the same rules enforced for humans.
 function aiDecide(state, seatIndex, rng) {
   const la = legalActions(state, seatIndex);
+  const d = aiChoose(state, seatIndex, rng, la);
+  // Keep the choice inside the table's rules (pot-limit caps, push or fold).
+  if (d.type === 'all-in' && !la.canAllIn) {
+    return la.canRaise || la.canBet
+      ? { type: state.hand.currentBet === 0 ? 'bet' : 'raise', amount: la.maximumAmount }
+      : { type: la.callAmount > 0 ? 'call' : 'check' };
+  }
+  if (d.type === 'call' && la.canCall === false) {
+    return la.canAllIn && rng() < 0.6 ? { type: 'all-in' } : { type: 'fold' };
+  }
+  if (la.pushFold && (d.type === 'bet' || d.type === 'raise')) return { type: 'all-in' };
+  return d;
+}
+
+function aiChoose(state, seatIndex, rng, la) {
   const s = state.seats[seatIndex];
   const profile = AI_PROFILES[s.aiProfile] || AI_PROFILES.balanced;
   const pot = state.seats.reduce((t, x) => t + x.handCommit, 0);
@@ -1615,6 +1754,12 @@ globalThis.game = {
   replays: true,
   createSession(ctx) {
     const state = initialState(ctx);
+    if (state.config.format === 'sit-and-go') {
+      const offline = ctx.room?.roomId === 'local-room';
+      if (state.seats.length !== SIT_AND_GO_SEATS || (!offline && state.seats.some((seat) => !seat.userId || seat.ai))) {
+        return fail('Sit & Go needs three players.');
+      }
+    }
     syncPresence(state, ctx);
     assignAiProfiles(state, ctx);
     startHand(state, ctx);
@@ -1727,6 +1872,7 @@ globalThis.game = {
     if (seat.ai) return failAfterSweep('This seat is played by the AI');
 
     if (data.type === 'sit-out-next-hand') {
+      if (state.config.format === 'sit-and-go') return failAfterSweep('Sit-out is unavailable in Sit & Go.');
       if (typeof data.enabled !== 'boolean') return failAfterSweep('enabled must be a boolean');
       seat.sitOutNext = data.enabled;
       state.actionSeq += 1;

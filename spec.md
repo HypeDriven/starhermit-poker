@@ -1,7 +1,7 @@
 # StarHermit Poker — running spec
 
 Multiplayer no-limit Texas Hold'em (2–6 seats, play-money chips) as a StarHermit engine script game, pinned to
-engine 1.62.0 with `engine.minor=62` (strict three.js r185 parity). One package plays natively in the StarHermit
+engine 1.72.0 with `engine.minor=71` (strict three.js r185 parity). One package plays natively in the StarHermit
 client and in browsers through the engine's web runtime (the loader `index.html` that `npm run package` writes).
 `server.js` is the authoritative rules referee; this client only shows projections and sends commands.
 
@@ -156,9 +156,9 @@ The string tables include complete regional variants for `fr-BE`, `en-SG`, `en-H
 
 <!-- regional-localization:end -->
 
-## Engine 1.62.0
+## Engine 1.72.0
 
-Browser play uses the StarHermit 1.62.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.72.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
@@ -172,4 +172,4 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.62.0 (host API minor 62), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+On engine 1.72.0 (host API minor 71), slow devices get the engine's resolution and quality budget at the lowest graphics levels.

@@ -4,7 +4,7 @@
 // as a signed-out offscreen run (--render-check) that drives the real UI.
 // Checks hashes in the committed web index (starhermit-files.json). The
 // engine's package check also checks the set of files to be shipped. STARHERMIT
-// names the runtime (default: the published 1.62.0 Linux runtime under
+// names the runtime (default: the published 1.72.0 Linux runtime under
 // ~/sh/runtime); TSC the TypeScript compiler (default ~/sh/runtime/ts).
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const fallback = join(homedir(), 'sh/runtime/1.62.0/starhermit-1.62.0-linux-x86_64/starhermit');
+const fallback = join(homedir(), 'sh/runtime/1.72.0/starhermit-1.72.0-linux-x86_64/starhermit');
 const exe = process.env.STARHERMIT || (existsSync(fallback) ? fallback : null);
 const tsc = process.env.TSC || join(homedir(), 'sh/runtime/ts/node_modules/.bin/tsc');
 let failed = 0;

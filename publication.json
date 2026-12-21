@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-07-25T09:41:05.55637+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-12-16T17:50:42.286728+00:00",
+    "coverArtUpdatedAt": "2026-12-21T13:27:47.538303+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-12-16T17:50:42.244427+00:00",
+      "deployedAt": "2026-12-21T13:27:46.168816+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.62.0",
+      "engineVersion": "1.72.0",
       "deployWarning": null
     },
     "description": "Play multiplayer no-limit Texas Hold'em, bluffing and betting with play-money chips to win the pot.",
@@ -36,10 +36,10 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-12-16T17:50:42.424Z",
-  "sourceCommit": "74431c31bb70bb7c064cad991abd01dbde8c1855",
-  "bytesReceived": 9904299,
-  "archiveSha256": "4518dd423941e2462388865c82e047babba6f9af299e2562d5f7400228156067",
+  "publishedAt": "2026-12-21T13:27:47.796Z",
+  "sourceCommit": "4e2de6a0e5fb1d6cb325a5040b549b6d9abb56e3",
+  "bytesReceived": 9904320,
+  "archiveSha256": "ba28b07ce5109009cfd808b42dc92604d4f76e71f20763b328d01cfbcc4e70b7",
   "indexSha256": "7f30dd692044672120bae74721173182d046937c7ab6f6bdff8662d05b148dec",
   "result": {
     "staged": false,
@@ -48,10 +48,10 @@
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 9904299,
+    "bytesReceived": 9904320,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.62.0",
+    "engineVersion": "1.72.0",
     "deployWarning": null
   },
   "liveVerification": {
